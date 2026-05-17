@@ -1,0 +1,79 @@
+name: Reusable · iOS Build
+
+on:
+  workflow_call:
+    inputs:
+      scheme:
+        description: "Nombre del scheme Xcode a compilar (ej: NetworkKit, MyFramework)"
+        required: true
+        type: string
+      run-lint:
+        description: "Ejecutar SwiftLint además del build"
+        required: false
+        type: boolean
+        default: false
+      run-tests:
+        description: "Ejecutar unit tests del scheme"
+        required: false
+        type: boolean
+        default: true
+      destination:
+        description: "Destination para xcodebuild (ej: platform=iOS Simulator,name=iPhone 16)"
+        required: false
+        type: string
+        default: "platform=iOS Simulator,name=iPhone 16"
+
+jobs:
+  build:
+    name: iOS Build (${{ inputs.scheme }})
+    runs-on: macos-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache SPM
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build
+            ~/Library/Developer/Xcode/DerivedData
+          key: spm-${{ runner.os }}-${{ hashFiles('**/Package.resolved', '**/*.xcodeproj/project.pbxproj') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -scheme "${{ inputs.scheme }}" \
+            -destination "${{ inputs.destination }}" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Unit Tests
+        if: inputs.run-tests
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -scheme "${{ inputs.scheme }}" \
+            -destination "${{ inputs.destination }}" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload test results
+        if: inputs.run-tests && failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ inputs.scheme }}
+          path: ~/Library/Developer/Xcode/DerivedData/**/Logs/Test/
+
+      - name: SwiftLint
+        if: inputs.run-lint
+        run: |
+          if ! which swiftlint > /dev/null; then
+            brew install swiftlint
+          fi
+          swiftlint lint --strict

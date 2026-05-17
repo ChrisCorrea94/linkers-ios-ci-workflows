@@ -1,0 +1,93 @@
+name: Reusable · iOS Release
+
+on:
+  workflow_call:
+    inputs:
+      bump:
+        description: "Tipo de bump: major | minor | patch"
+        required: true
+        type: string
+    secrets:
+      GH_TOKEN:
+        description: "Token con permisos de escritura para crear tags y releases"
+        required: true
+    outputs:
+      version:
+        description: "Versión creada sin prefijo v (ej: 0.10.2)"
+        value: ${{ jobs.release.outputs.version }}
+
+jobs:
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    outputs:
+      version: ${{ steps.next-version.outputs.next_clean }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GH_TOKEN }}
+
+      - name: Get latest tag
+        id: latest-tag
+        run: |
+          TAG=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
+          if [ -z "$TAG" ]; then
+            TAG="v0.0.0"
+          fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "Último tag: $TAG"
+
+      - name: Compute next version
+        id: next-version
+        run: |
+          CURRENT="${{ steps.latest-tag.outputs.tag }}"
+          VERSION="${CURRENT#v}"
+          MAJOR=$(echo $VERSION | cut -d. -f1)
+          MINOR=$(echo $VERSION | cut -d. -f2)
+          PATCH=$(echo $VERSION | cut -d. -f3)
+
+          BUMP="${{ inputs.bump }}"
+
+          if [ "$BUMP" = "major" ]; then
+            MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
+          elif [ "$BUMP" = "minor" ]; then
+            MINOR=$((MINOR + 1)); PATCH=0
+          else
+            PATCH=$((PATCH + 1))
+          fi
+
+          NEXT="v${MAJOR}.${MINOR}.${PATCH}"
+          NEXT_CLEAN="${MAJOR}.${MINOR}.${PATCH}"
+          echo "next=$NEXT" >> $GITHUB_OUTPUT
+          echo "next_clean=$NEXT_CLEAN" >> $GITHUB_OUTPUT
+          echo "Próximo tag: $NEXT"
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Create and push tag
+        run: |
+          git tag ${{ steps.next-version.outputs.next }}
+          git push origin ${{ steps.next-version.outputs.next }}
+
+      - name: Create GitHub Release
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GH_TOKEN }}
+          script: |
+            const tag = '${{ steps.next-version.outputs.next }}';
+            await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              name: tag,
+              generate_release_notes: true,
+            });
+            console.log(`Release ${tag} creado.`);
